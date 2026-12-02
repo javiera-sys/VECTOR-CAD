@@ -188,7 +188,7 @@
   function run(binData, w, h, params){
     const sk = thinCorners(zhangSuen(binData, w, h), w, h);
     let polys = skeletonToPolylines(sk, w, h);
-    polys = pruneShort(polys, 4);
+    polys = pruneShort(polys, params.prune ?? 4);
     const eps = params.simplify ?? 1.2;
     // [CORRECCIÓN] Lazos cerrados (primer punto = último): rdp() los reducía a 2 puntos idénticos y se perdían.
     // Se dividen en el punto más lejano del inicio y se simplifica cada mitad.
