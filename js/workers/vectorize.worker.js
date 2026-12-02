@@ -1,5 +1,6 @@
 // Worker de vectorización (ejecuta el esqueletizado fuera del hilo principal)
-importScripts('centerline.js');
+// Ruta relativa al propio worker (js/workers/) → centerline.js está en js/
+importScripts('../centerline.js');
 self.onmessage = function(ev){
   const { task, payload } = ev.data;
   try {
