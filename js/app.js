@@ -6,7 +6,7 @@
     const el=$('log'), d=document.createElement('div'); d.textContent=msg;
     if (/^error/i.test(msg)) d.className='l-err';
     else if (/^(advertencia|worker no|archivo no|sin |nada )/i.test(msg)) d.className='l-warn';
-    else if (/^(procesado|limpieza|dxf exportado|imagen cargada|auditor)/i.test(msg)) d.className='l-ok';
+    else if (/^(procesado|unión|limpieza|dxf exportado|imagen cargada|auditor)/i.test(msg)) d.className='l-ok';
     el.appendChild(d); el.scrollTop=el.scrollHeight;
   };
 
@@ -31,6 +31,9 @@
       angTol: parseFloat($('angTol').value),
       mergeCollinear: $('mergeCollinear').checked,
       edges: $('edges').checked,
+      lineGen: $('lineGen').checked,
+      join: $('joinEnable').checked,
+      joinGap: parseFloat($('joinGap').value),
       detail: $('detail').value,
       sensitivity: parseInt($('sensitivity').value,10),
       prune: $('edges').checked ? window.ImageProcessor.DETAIL[$('detail').value].prune : 4,
@@ -80,7 +83,7 @@
       }, 30);
       if (workerBroken || !window.Worker) return sync();
       let w;
-      try { w = new Worker('js/vectorize_worker.js'); }
+      try { w = new Worker('js/workers/vectorize.worker.js'); }
       catch(e){ workerBroken = true; log('Worker no disponible, usando hilo principal.'); return sync(); }
       w.onmessage = ev=>{ w.terminate(); ev.data.ok ? resolve(ev.data.polys) : reject(new Error(ev.data.error)); };
       w.onerror = ()=>{ w.terminate(); workerBroken = true; log('Worker no disponible (¿abierto con file://?), usando hilo principal.'); sync(); };
@@ -123,11 +126,43 @@
       await window.ImageProcessor.waitOpenCV();
       const cv = window.cv;
       const p = params();
+      // [ANALIZADOR] primero se analiza la imagen: figura, silueta exterior, línea punteada y parámetros recomendados
+      let ana = null;
+      if ($('autoAnalyze').checked){
+        setMsg('Analizando imagen…');
+        await new Promise(r=>setTimeout(r,20));
+        ana = window.ImageAnalyzer.analyze(cv, current.imageData);
+        const rc = ana.recommend, rp = ana.report;
+        p.edges = !!rc.edges; p.lineGen = !!rc.lineGen;
+        $('edges').checked = p.edges; $('lineGen').checked = p.lineGen;
+        if (rc.edges){
+          p.detail = rc.detail; p.sensitivity = rc.sensitivity; p.mask = ana.mask;
+          p.prune = window.ImageProcessor.DETAIL[p.detail].prune;
+          $('detail').value = p.detail; $('sensitivity').value = p.sensitivity; $('sensitivity').dispatchEvent(new Event('input'));
+        }
+        p.joinGap = Math.min(12, Math.max(2, Math.round(Math.max(current.w,current.h)/300)));   // distancia de unión según el tamaño de la imagen
+        $('joinGap').value = p.joinGap; $('joinGap').dispatchEvent(new Event('input'));
+        log(`Analizador: fondo RGB(${rp.bg.join(',')}), figura ${rp.figuraPx} px, contorno exterior ${rp.contornoPuntos} puntos, ${rp.excluidosDelgados} trazos delgados/motas excluidos (línea punteada).`);
+        log(`Analizador: bordes=${(rp.edgeDensity*100).toFixed(1)}%, oscuros=${(rp.darkFrac*100).toFixed(0)}% → ${rc.note}${rc.edges?' · detalle '+rc.detail:''}`);
+      }
       // [CURVAS] para ajustar arcos se extraen vértices más densos (tolerancia de vértice 0.5–0.7 px); modo Líneas intacto.
       if (geo!=='lines') p.simplify = Math.min(Math.max(p.simplify,0.5),0.7);
       setMsg('Preprocesando imagen…');
       await new Promise(r=>setTimeout(r,0));
-      const bin = window.ImageProcessor.preprocess(cv, current.imageData, p);
+      let bin;
+      if (p.lineGen){ // [GENERADOR DE LÍNEA] reconoce regiones y tintas, dibuja el trazo y lo muestra como imagen
+        setMsg('Generando dibujo de líneas…');
+        await new Promise(r=>setTimeout(r,20));
+        const la = window.LineArt.generate(cv, current.imageData, {mask: ana ? ana.mask : null, strokeMax: p.strokeMax});
+        bin = {width: la.width, height: la.height, data: la.data};
+        log(`Generador de línea: ${la.colors.length} colores reconocidos, error de agrupación ${la.quantErr.toFixed(1)}.`);
+        const c = document.createElement('canvas'); c.width = la.width; c.height = la.height;
+        const g = c.getContext('2d'), im = g.createImageData(la.width, la.height);
+        for (let i=0;i<la.data.length;i++){ const v = la.data[i] ? 0 : 255; im.data[i*4]=im.data[i*4+1]=im.data[i*4+2]=v; im.data[i*4+3]=255; }
+        g.putImageData(im,0,0);
+        const li = new Image(); li.src = c.toDataURL(); await li.decode();
+        window.VectorEditor.setImage(li, la.width, la.height);
+      } else bin = window.ImageProcessor.preprocess(cv, current.imageData, p);
       current.bin = bin; current.w = bin.width; current.h = bin.height;
 
       const mode = document.querySelector('input[name="mode"]:checked').value;
@@ -144,7 +179,7 @@
           setMsg('Analizando trazos…');
           polys = await runCenterline(bin, p);
           const a = window.SmartVectorizer.analyze(bin.data, polys);
-          useCL = p.edges || window.SmartVectorizer.decide(a, p) === 'centerline'; // mapa de bordes: siempre línea central
+          useCL = p.edges || p.lineGen || window.SmartVectorizer.decide(a, p) === 'centerline'; // mapa de bordes: siempre línea central
           log(`SMART: grosor≈${a.avgThickness.toFixed(2)}px densidad=${a.density.toFixed(2)} → ${useCL?'CENTERLINE':'OUTLINE'}`);
         }
       } else if (useCL){
@@ -165,6 +200,16 @@
         }));
       }
 
+      if (ana && p.edges && !p.lineGen && ana.silhouette.length){ // contorno exterior completo de la figura (una sola línea cerrada)
+        entities = ana.silhouette.map(pts=>({type:'polyline', points:pts, closed:true, layer:'CONTORNOS'})).concat(entities);
+      }
+      if (p.join){ // [UNIÓN] en los 3 modos: sin huecos ni traslapes
+        setMsg('Uniendo trazos…');
+        await new Promise(r=>setTimeout(r,0));
+        const jr = window.Joiner.run(entities.filter(e=>e.type==='polyline'), {gap:p.joinGap, tol:p.tol});
+        entities = jr.polys;
+        log(`Unión: ${jr.stats.unidos} extremos unidos, ${jr.stats.ajustados} pegados a una línea, ${jr.stats.traslapes} segmentos traslapados eliminados (${jr.stats.antes} → ${jr.stats.despues} polilíneas).`);
+      }
       setMsg('Limpiando duplicados…');
       await new Promise(r=>setTimeout(r,0));
       let res, conv = null;
