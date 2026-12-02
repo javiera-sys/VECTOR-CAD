@@ -1,93 +1,79 @@
-// Exportador DXF ASCII mínimo (LWPOLYLINE) compatible con AutoCAD
+// Exportador DXF ASCII formato R12 (AC1009): POLYLINE/VERTEX/SEQEND, LINE, CIRCLE, ARC.
+// R12 no exige handles, subclases (100) ni BLOCK_RECORD/OBJECTS, que eran la fuente de errores en AC1015.
 window.DXFExporter = (function(){
+  function unitFactor(units){ return units==='cm' ? 10 : units==='in' ? 25.4 : 1; } // mm por unidad CAD
+  const LAYERS = ['0','CONTORNOS','LINEAS_CENTRALES','GEOMETRIA_INTERIOR'];
+  const fin = (...v)=> v.every(x=> typeof x==='number' && isFinite(x));
 
-  // Se asume 1 px = 1 mm × Escala; unitFactor = cuántos mm tiene 1 unidad CAD elegida.
-  function unitFactor(units){
-    if (units==='cm') return 10;
-    if (units==='in') return 25.4;
-    return 1;
-  }
-
-  function writeHeader(scale, units, decimals){
-    const f = unitFactor(units);
-    const insUnits = units==='mm'?4 : units==='cm'?5 : units==='in'?1 : 4;
-    return [
-      '0','SECTION','2','HEADER',
-      '9','$ACADVER','1','AC1015',
-      '9','$INSUNITS','70',String(insUnits),
-      '0','ENDSEC',
+  function header(units){
+    const ins = units==='cm' ? 5 : units==='in' ? 1 : 4;
+    const L = ['0','SECTION','2','HEADER','9','$ACADVER','1','AC1009','9','$INSUNITS','70',String(ins),'0','ENDSEC',
       '0','SECTION','2','TABLES',
       '0','TABLE','2','LTYPE','70','1','0','LTYPE','2','CONTINUOUS','70','0','3','Solid line','72','65','73','0','40','0.0','0','ENDTAB',
-      '0','TABLE','2','LAYER','70','4',
-      ...layerDef('0'),
-      ...layerDef('CONTORNOS'),
-      ...layerDef('LINEAS_CENTRALES'),
-      ...layerDef('GEOMETRIA_INTERIOR'),
-      '0','ENDTAB','0','ENDSEC',
-      '0','SECTION','2','ENTITIES',
-    ];
+      '0','TABLE','2','LAYER','70',String(LAYERS.length)];
+    for (const n of LAYERS) L.push('0','LAYER','2',n,'70','0','62','7','6','CONTINUOUS');
+    L.push('0','ENDTAB','0','ENDSEC','0','SECTION','2','ENTITIES');
+    return L;
   }
-
-  function layerDef(name){
-    return ['0','LAYER','2',name,'70','0','62','7','6','CONTINUOUS'];
-  }
-
   function num(v, dec){
     const s = Number(v).toFixed(dec);
-    return /^-0(\.0*)?$/.test(s) ? s.slice(1) : s; // evita "-0.000"
+    return /^-0(\.0*)?$/.test(s) ? s.slice(1) : s;
   }
+  const layerOf = e => LAYERS.includes(e.layer) ? e.layer : 'LINEAS_CENTRALES';
 
-  function lwpolyline(points, layer, closed, scale, dec){
-    if (points.length<2) return [];
-    const out=['0','LWPOLYLINE','100','AcDbEntity','8',layer,'100','AcDbPolyline','90',String(points.length),'70',closed?'1':'0'];
-    for (const [x,y] of points){
-      out.push('10', num(x*scale, dec));
-      out.push('20', num(-y*scale, dec)); // invertir Y para CAD
+  function polyline(e, k, dec){
+    // quita puntos no finitos y consecutivos repetidos; un polígono cerrado necesita ≥3 puntos distintos
+    let pts=[];
+    for (const p of e.points||[]){
+      if (!p || !fin(p[0],p[1])) continue;
+      const q=pts[pts.length-1];
+      if (q && Math.abs(q[0]-p[0])<1e-9 && Math.abs(q[1]-p[1])<1e-9) continue;
+      pts.push(p);
     }
-    return out;
+    let closed = !!e.closed;
+    if (closed && pts.length>1){ const a=pts[0], b=pts[pts.length-1]; if (Math.abs(a[0]-b[0])<1e-9 && Math.abs(a[1]-b[1])<1e-9) pts.pop(); }
+    if (pts.length<2) return [];
+    if (closed && pts.length<3) closed=false;
+    const ly=layerOf(e);
+    const o=['0','POLYLINE','8',ly,'66','1','10','0.0','20','0.0','30','0.0','70',closed?'1':'0'];
+    for (const [x,y] of pts) o.push('0','VERTEX','8',ly,'10',num(x*k,dec),'20',num(-y*k,dec),'30','0.0');
+    o.push('0','SEQEND','8',ly);
+    return o;
   }
 
   function build(entities, opts){
-    const scale = (opts.scale||1) / unitFactor(opts.units); // mm → unidad elegida
-    const dec = opts.decimals ?? 3;
-    const lines = writeHeader(opts.scale, opts.units, dec);
-
+    const k = (opts.scale>0 ? opts.scale : 1) / unitFactor(opts.units); // 1 px = 1 mm × escala → unidad elegida
+    const dec = Math.min(6, Math.max(0, opts.decimals ?? 3));
+    const L = header(opts.units);
     for (const e of entities){
-      if (e.type==='polyline'){
-        const layer = e.layer || 'LINEAS_CENTRALES';
-        const closed = !!e.closed;
-        lines.push(...lwpolyline(e.points, layer, closed, scale, dec));
-      } else if (e.type==='circle'){
-        lines.push('0','CIRCLE','100','AcDbEntity','8',e.layer||'LINEAS_CENTRALES','100','AcDbCircle',
-          '10',num(e.cx*scale,dec),'20',num(-e.cy*scale,dec),'30','0','40',num(e.r*scale,dec));
+      const ly=layerOf(e);
+      if (e.type==='polyline') L.push(...polyline(e,k,dec));
+      else if (e.type==='circle'){
+        if (!fin(e.cx,e.cy,e.r) || e.r<=0) continue;
+        L.push('0','CIRCLE','8',ly,'10',num(e.cx*k,dec),'20',num(-e.cy*k,dec),'30','0.0','40',num(e.r*k,dec));
       } else if (e.type==='arc'){
-        // Y invertida: el sentido de giro se invierte. DXF dibuja siempre en sentido antihorario de 50 a 51.
-        const ang = (x,y)=>{ const d=Math.atan2(-y,x)*180/Math.PI; return ((d%360)+360)%360; };
-        const aS = ang(e.sx-e.cx, e.sy-e.cy), aE = ang(e.ex-e.cx, e.ey-e.cy);
-        const [st,en] = e.dir>0 ? [aE,aS] : [aS,aE];
-        lines.push('0','ARC','100','AcDbEntity','8',e.layer||'LINEAS_CENTRALES','100','AcDbCircle',
-          '10',num(e.cx*scale,dec),'20',num(-e.cy*scale,dec),'30','0','40',num(e.r*scale,dec),
-          '100','AcDbArc','50',num(st,Math.max(dec,4)),'51',num(en,Math.max(dec,4)));
+        if (!fin(e.cx,e.cy,e.r,e.sx,e.sy,e.ex,e.ey) || e.r<=0) continue;
+        // Y invertida: DXF dibuja siempre antihorario de 50 a 51
+        const ang=(x,y)=>{ const d=Math.atan2(-y,x)*180/Math.PI; return ((d%360)+360)%360; };
+        const aS=ang(e.sx-e.cx,e.sy-e.cy), aE=ang(e.ex-e.cx,e.ey-e.cy);
+        const [st,en]= e.dir>0 ? [aE,aS] : [aS,aE];
+        L.push('0','ARC','8',ly,'10',num(e.cx*k,dec),'20',num(-e.cy*k,dec),'30','0.0','40',num(e.r*k,dec),
+               '50',num(st,Math.max(dec,4)),'51',num(en,Math.max(dec,4)));
       } else if (e.type==='line'){
-        const layer = e.layer || 'LINEAS_CENTRALES';
-        lines.push('0','LINE','8',layer,
-          '10',num(e.a[0]*scale,dec),'20',num(-e.a[1]*scale,dec),'30','0',
-          '11',num(e.b[0]*scale,dec),'21',num(-e.b[1]*scale,dec),'31','0');
+        if (!fin(e.a[0],e.a[1],e.b[0],e.b[1])) continue;
+        L.push('0','LINE','8',ly,'10',num(e.a[0]*k,dec),'20',num(-e.a[1]*k,dec),'30','0.0','11',num(e.b[0]*k,dec),'21',num(-e.b[1]*k,dec),'31','0.0');
       }
     }
-
-    lines.push('0','ENDSEC','0','EOF');
-    return lines.join('\n');
+    L.push('0','ENDSEC','0','EOF');
+    return L.join('\r\n')+'\r\n';
   }
 
   function download(content, filename='output.dxf'){
     const blob = new Blob([content], {type:'application/dxf'});
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = filename;
+    const a = document.createElement('a'); a.href=url; a.download=filename;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(()=>URL.revokeObjectURL(url), 1000);
   }
-
   return { build, download };
 })();
