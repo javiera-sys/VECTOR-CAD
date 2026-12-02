@@ -30,6 +30,36 @@ window.ImageProcessor = (function(){
     });
   }
 
+  // Niveles de detalle: k = factor del umbral de Canny (menor = más bordes), block/C = umbral adaptativo local,
+  // minArea = mancha mínima (px), prune = longitud mínima de espuelas del esqueleto (px).
+  const DETAIL = {
+    low:    {k:1.0,  block:41, C:12, minArea:40, prune:10},
+    medium: {k:0.6,  block:31, C:9,  minArea:20, prune:7},
+    high:   {k:0.4,  block:21, C:7,  minArea:10, prune:5},
+    max:    {k:0.25, block:15, C:5,  minArea:5,  prune:3},
+  };
+
+  // Mapa de bordes: contraste local (CLAHE) + filtro bilateral (reduce ruido conservando bordes)
+  // + Canny (umbral derivado de Otsu) + umbral adaptativo local. Se dilata 1 px para que el esqueletizado dé UNA línea central.
+  function edgeMap(cv, gray, p, L){
+    const sens = Math.min(1, Math.max(0, (p.sensitivity ?? 50)/100));
+    const g = gray.clone();
+    try { const cl = cv.createCLAHE(2.0, new cv.Size(8,8)); cl.apply(g, g); cl.delete(); } catch(e){ /* sin CLAHE: se sigue sin él */ }
+    const dn = new cv.Mat(); cv.bilateralFilter(g, dn, 5, 25, 5);
+    const tmp = new cv.Mat();
+    let otsu = cv.threshold(dn, tmp, 0, 255, cv.THRESH_BINARY|cv.THRESH_OTSU);
+    if (typeof otsu !== 'number' || !isFinite(otsu)) otsu = 100;
+    const hi = Math.max(20, otsu*L.k*(1.5-sens)), lo = hi*0.5;
+    const ed = new cv.Mat(); cv.Canny(dn, ed, lo, hi, 3, true);
+    const ad = new cv.Mat();
+    cv.adaptiveThreshold(dn, ad, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, p.invert ? cv.THRESH_BINARY : cv.THRESH_BINARY_INV, L.block, Math.max(1, L.C*(1.5-sens)));
+    const out = new cv.Mat(); cv.bitwise_or(ed, ad, out);
+    const kern = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(3,3));
+    cv.dilate(out, out, kern);
+    g.delete(); dn.delete(); tmp.delete(); ed.delete(); ad.delete(); kern.delete();
+    return out;
+  }
+
   function preprocess(cv, imageData, params){
     const src = cv.matFromImageData(imageData);
     const gray = new cv.Mat();
@@ -46,19 +76,23 @@ window.ImageProcessor = (function(){
     }
 
     // binarizar: trazo negro sobre fondo blanco => invertir para que trazo sea 1
-    const bin = new cv.Mat();
-    cv.threshold(out, bin, params.threshold, 255, cv.THRESH_BINARY_INV);
-
-    if (params.invert){
-      cv.bitwise_not(bin, bin);
+    const L = DETAIL[params.detail] || DETAIL.medium;
+    let bin;
+    if (params.edges){
+      bin = edgeMap(cv, out, params, L);   // Canny + adaptativo + contraste local (no depende de un umbral global)
+    } else {
+      bin = new cv.Mat();
+      cv.threshold(out, bin, params.threshold, 255, cv.THRESH_BINARY_INV);
+      if (params.invert) cv.bitwise_not(bin, bin);
     }
+    const minA = params.edges ? Math.min(params.minArea, L.minArea) : params.minArea;
 
     // eliminar manchas pequeñas por NÚMERO DE PÍXELES (contourArea daba ~0 en líneas finas y las borraba)
-    if (params.minArea>0){
+    if (minA>0){
       const labels = new cv.Mat(), stats = new cv.Mat(), cent = new cv.Mat();
       const n = cv.connectedComponentsWithStats(bin, labels, stats, cent, 8);
       const keep = new Uint8Array(n);
-      for (let i=1;i<n;i++) keep[i] = stats.data32S[i*5+4] >= params.minArea ? 1 : 0;
+      for (let i=1;i<n;i++) keep[i] = stats.data32S[i*5+4] >= minA ? 1 : 0;
       const L = labels.data32S, B = bin.data;
       for (let i=0;i<L.length;i++) if (L[i]>0 && !keep[L[i]]) B[i]=0;
       labels.delete(); stats.delete(); cent.delete();
@@ -69,5 +103,5 @@ window.ImageProcessor = (function(){
     return result;
   }
 
-  return { waitOpenCV, loadImageToCanvas, preprocess };
+  return { waitOpenCV, loadImageToCanvas, preprocess, DETAIL };
 })();
