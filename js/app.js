@@ -30,6 +30,10 @@
       tol: parseFloat($('tol').value),
       angTol: parseFloat($('angTol').value),
       mergeCollinear: $('mergeCollinear').checked,
+      edges: $('edges').checked,
+      detail: $('detail').value,
+      sensitivity: parseInt($('sensitivity').value,10),
+      prune: $('edges').checked ? window.ImageProcessor.DETAIL[$('detail').value].prune : 4,
     };
   }
 
@@ -71,7 +75,7 @@
   function runCenterline(bin, p){
     return new Promise((resolve,reject)=>{
       const sync = ()=> setTimeout(()=>{
-        try { resolve(window.Centerline.run(bin.data, bin.width, bin.height, {simplify:p.simplify})); }
+        try { resolve(window.Centerline.run(bin.data, bin.width, bin.height, {simplify:p.simplify, prune:p.prune})); }
         catch(e){ reject(e); }
       }, 30);
       if (workerBroken || !window.Worker) return sync();
@@ -80,7 +84,7 @@
       catch(e){ workerBroken = true; log('Worker no disponible, usando hilo principal.'); return sync(); }
       w.onmessage = ev=>{ w.terminate(); ev.data.ok ? resolve(ev.data.polys) : reject(new Error(ev.data.error)); };
       w.onerror = ()=>{ w.terminate(); workerBroken = true; log('Worker no disponible (¿abierto con file://?), usando hilo principal.'); sync(); };
-      w.postMessage({task:'centerline', payload:{data:bin.data, w:bin.width, h:bin.height, params:{simplify:p.simplify}}});
+      w.postMessage({task:'centerline', payload:{data:bin.data, w:bin.width, h:bin.height, params:{simplify:p.simplify, prune:p.prune}}});
     });
   }
 
@@ -140,7 +144,7 @@
           setMsg('Analizando trazos…');
           polys = await runCenterline(bin, p);
           const a = window.SmartVectorizer.analyze(bin.data, polys);
-          useCL = window.SmartVectorizer.decide(a, p) === 'centerline';
+          useCL = p.edges || window.SmartVectorizer.decide(a, p) === 'centerline'; // mapa de bordes: siempre línea central
           log(`SMART: grosor≈${a.avgThickness.toFixed(2)}px densidad=${a.density.toFixed(2)} → ${useCL?'CENTERLINE':'OUTLINE'}`);
         }
       } else if (useCL){
