@@ -185,10 +185,21 @@
     return out;
   }
 
+  // Suaviza la "escalera" de píxeles del esqueleto conservando esquinas (giro > 35° medido a ±3 puntos) y los extremos.
+  function smoothPath(p, iters){
+    if (!iters || p.length<7) return p;
+    const n=p.length, K=3, corner=new Array(n).fill(false);
+    for (let i=K;i<n-K;i++){ const a=p[i-K], b=p[i], c=p[i+K], u=Math.atan2(b[1]-a[1],b[0]-a[0]), v=Math.atan2(c[1]-b[1],c[0]-b[0]); let d=Math.abs(v-u); if (d>Math.PI) d=2*Math.PI-d; corner[i]=d>0.61; }
+    let cur=p.map(q=>[q[0],q[1]]);
+    for (let it=0;it<iters*2;it++){ const o=cur.map(q=>[q[0],q[1]]); for (let i=1;i<n-1;i++){ if (corner[i]) continue; cur[i]=[(o[i-1][0]+2*o[i][0]+o[i+1][0])/4,(o[i-1][1]+2*o[i][1]+o[i+1][1])/4]; } }
+    return cur;
+  }
+
   function run(binData, w, h, params){
     const sk = thinCorners(zhangSuen(binData, w, h), w, h);
     let polys = skeletonToPolylines(sk, w, h);
     polys = pruneShort(polys, params.prune ?? 4);
+    polys = polys.map(p=>smoothPath(p, params.smooth ?? 1));   // 0 = sin suavizado
     const eps = params.simplify ?? 1.2;
     // [CORRECCIÓN] Lazos cerrados (primer punto = último): rdp() los reducía a 2 puntos idénticos y se perdían.
     // Se dividen en el punto más lejano del inicio y se simplifica cada mitad.
