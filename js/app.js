@@ -170,7 +170,21 @@
       let useCL = (mode==='centerline');
       let polys = null;
 
-      if (mode==='smart'){
+      let hybrid = false;
+      if (mode==='smart' && !p.edges && !p.lineGen){   // [SMART] análisis por regiones
+        const sp = window.SmartVectorizer.split(cv, bin, p);
+        if (Math.min(sp.thinPx, sp.thickPx) > bin.data.length*0.002){
+          hybrid = true;
+          setMsg('SMART: separando trazos delgados y masas gruesas…');
+          await new Promise(r=>setTimeout(r,0));
+          const thinPolys = await runCenterline({data:sp.thin, width:bin.width, height:bin.height}, p);
+          const thick = window.Outline.run(cv, sp.thick, bin.width, bin.height, p);
+          entities = thinPolys.map(pts=>({type:'polyline', points:pts, closed:false, layer:'LINEAS_CENTRALES'}))
+            .concat(thick.map(c=>({type:'polyline', points:c.points, closed:true, layer:c.hole?'GEOMETRIA_INTERIOR':'CONTORNOS'})));
+          log(`SMART híbrido: ${thinPolys.length} trazos delgados (línea central) + ${thick.length} contornos de masas gruesas.`);
+        }
+      }
+      if (mode==='smart' && !hybrid){
         const dens = window.SmartVectorizer.density(bin.data);
         if (dens > 0.35){
           useCL = false;
@@ -291,6 +305,8 @@
       scale: parseFloat($('scale').value)||1,
       decimals: parseInt($('decimals').value,10)||3,
     });
+    const v = window.DXFExporter.validate(content);
+    if (!v.ok){ log('Error: el DXF generado no es válido: '+v.errors.join('; ')); return; }
     window.DXFExporter.download(content, 'imagetocad.dxf');
     log('DXF exportado.');
   }
