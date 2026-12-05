@@ -54,6 +54,11 @@ window.ImageProcessor = (function(){
     const ad = new cv.Mat();
     cv.adaptiveThreshold(dn, ad, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, p.invert ? cv.THRESH_BINARY : cv.THRESH_BINARY_INV, L.block, Math.max(1, L.C*(1.5-sens)));
     const out = new cv.Mat(); cv.bitwise_or(ed, ad, out);
+    if (p.mask){ // el analizador limita los bordes al interior de la figura (sin línea punteada ni fondo, y sin duplicar la silueta)
+      const mk = new cv.Mat(out.rows, out.cols, cv.CV_8UC1); for (let i=0;i<p.mask.length;i++) mk.data[i] = p.mask[i] ? 255 : 0;
+      cv.erode(mk, mk, cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(7,7)));
+      cv.bitwise_and(out, mk, out); mk.delete();
+    }
     const kern = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(3,3));
     cv.dilate(out, out, kern);
     g.delete(); dn.delete(); tmp.delete(); ed.delete(); ad.delete(); kern.delete();
