@@ -32,6 +32,19 @@ window.VectorEditor = (function(){
     draw();
   }
 
+  // [DXF] dibujo de la geometría original (comparación) y de los marcadores de problemas
+  function strokeEnt(e){
+    if (e.type==='polyline'){ const p=e.points; if (!p.length) return; ctx.beginPath(); ctx.moveTo(p[0][0],p[0][1]); for (let i=1;i<p.length;i++) ctx.lineTo(p[i][0],p[i][1]); if (e.closed) ctx.closePath(); ctx.stroke(); }
+    else if (e.type==='line'){ ctx.beginPath(); ctx.moveTo(e.a[0],e.a[1]); ctx.lineTo(e.b[0],e.b[1]); ctx.stroke(); }
+    else if (e.type==='arc'){ ctx.beginPath(); ctx.arc(e.cx,e.cy,e.r,e.a1,e.a2,e.dir<0); ctx.stroke(); }
+    else if (e.type==='circle'){ ctx.beginPath(); ctx.arc(e.cx,e.cy,e.r,0,Math.PI*2); ctx.stroke(); }
+  }
+  const MK={hueco:'#ffd54a',duplicado:'#ff4d4d',cruce:'#ff9f1a',diminuto:'#c77dff',libre:'#4dd0e1',abierto:'#4dd0e1'};
+  function drawExtras(){
+    if (state.overlay && state.overlay.length){ ctx.save(); ctx.strokeStyle='rgba(255,110,110,0.9)'; ctx.lineWidth=1/state.zoom; ctx.setLineDash([5/state.zoom,4/state.zoom]); state.overlay.forEach(strokeEnt); ctx.restore(); }
+    if (state.markers && state.markers.length){ const r=5/state.zoom; ctx.save(); ctx.lineWidth=1.5/state.zoom; for (const m of state.markers){ ctx.strokeStyle=MK[m.type]||'#fff'; ctx.beginPath(); ctx.arc(m.x,m.y,r,0,Math.PI*2); ctx.stroke(); } ctx.restore(); }
+  }
+
   function draw(){
     const w = canvas.width/devicePixelRatio, h = canvas.height/devicePixelRatio;
     ctx.clearRect(0,0,w,h);
@@ -78,6 +91,7 @@ window.VectorEditor = (function(){
         }
       }
     }
+    drawExtras();
     ctx.restore();
   }
 
@@ -133,9 +147,18 @@ window.VectorEditor = (function(){
   }, {passive:false});
   canvas.addEventListener('touchend', e=>{ tch = e.touches.length ? tsnap(e.touches) : null; });
 
+  function setOverlay(l){ state.overlay=l||[]; draw(); }
+  function setMarkers(l){ state.markers=l||[]; draw(); }
+  function fitBounds(b){   // encaja un rectángulo {minx,miny,maxx,maxy} (unidades del dibujo) en el lienzo
+    const wrap=document.getElementById('canvasWrap'), bw=Math.max(1e-9,b.maxx-b.minx), bh=Math.max(1e-9,b.maxy-b.miny);
+    state.zoom=Math.min(wrap.clientWidth/bw, wrap.clientHeight/bh)*0.9;
+    state.tx=(wrap.clientWidth-bw*state.zoom)/2-b.minx*state.zoom; state.ty=(wrap.clientHeight-bh*state.zoom)/2-b.miny*state.zoom; draw();
+  }
+
   window.addEventListener('resize', resize);
 
   return {
+    setOverlay, setMarkers, fitBounds,
     resize, fit, draw, setImage, setEntities, getEntities,
     setColor, setShowImage, setShowVectors, setShowNodes, zoomBy
   };
