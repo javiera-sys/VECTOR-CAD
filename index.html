@@ -31,6 +31,7 @@
   <div class="actions">
     <div class="grp">
       <button id="btnOpen" title="Abrir imagen"><svg class="ic"><use href="#i-open"/></svg><span class="lbl">Abrir imagen</span></button>
+      <button id="btnImportDxf" title="Importar y limpiar DXF"><svg class="ic"><use href="#i-open"/></svg><span class="lbl">Importar DXF</span></button>
     </div>
     <div class="grp">
       <button id="btnProcess" class="primary" title="Procesar"><svg class="ic"><use href="#i-play"/></svg><span class="lbl">Procesar</span></button>
@@ -62,6 +63,8 @@
       <div class="body">
         <label><span class="lt">Umbral <b class="v"></b></span><input type="range" id="threshold" min="0" max="255" step="1" value="128" /></label>
         <label class="chk"><input type="checkbox" id="invert" /> Invertir (trazo claro sobre fondo oscuro)</label>
+        <label class="chk"><input type="checkbox" id="autoAnalyze" checked /> Analizar imagen antes de trazar (automático)</label>
+        <label class="chk"><input type="checkbox" id="lineGen" /> Generador de línea (dibuja contornos de una ilustración a color)</label>
         <label class="chk"><input type="checkbox" id="edges" /> Bordes avanzados (Canny + adaptativo)</label>
         <label><span class="lt">Nivel de detalle</span><select id="detail"><option value="low">Bajo</option><option value="medium" selected>Medio</option><option value="high">Alto</option><option value="max">Máximo</option></select></label>
         <label><span class="lt">Sensibilidad <b class="v"></b></span><input type="range" id="sensitivity" min="0" max="100" step="1" value="50" /></label>
@@ -93,6 +96,8 @@
       <summary><span class="n">4</span>Limpieza de geometría</summary>
       <div class="body">
         <label class="chk"><input type="checkbox" id="mergeCollinear" checked /> Unificar colineales</label>
+        <label class="chk"><input type="checkbox" id="joinEnable" checked /> Unir trazos (cerrar huecos, quitar traslapes)</label>
+        <label><span class="lt">Distancia de unión (px) <b class="v"></b></span><input type="range" id="joinGap" min="1" max="20" step="0.5" value="4" /></label>
         <details class="adv"><summary>Opciones avanzadas</summary>
           <label><span class="lt">Tolerancia (px) <b class="v"></b></span><input type="range" id="tol" min="0.1" max="5" step="0.1" value="1" /></label>
           <label><span class="lt">Ángulo tol. (°) <b class="v"></b></span><input type="range" id="angTol" min="0.5" max="10" step="0.5" value="3" /></label>
@@ -114,6 +119,30 @@
         <details class="adv"><summary>Opciones avanzadas</summary>
           <label><span class="lt">Decimales</span><input type="number" id="decimals" value="3" min="0" max="6" /></label>
         </details>
+      </div>
+    </details>
+    <details class="sec" open>
+      <summary><span class="n">6</span>DXF: importar y limpiar</summary>
+      <div class="body">
+        <input type="file" id="dxfFile" accept=".dxf" hidden />
+        <label><span class="lt">Unidades del dibujo</span>
+          <select id="dxfUnits"><option value="mm">Milímetros</option><option value="cm">Centímetros</option><option value="in">Pulgadas</option></select></label>
+        <label><span class="lt">Unir extremos hasta (unidades)</span><input type="number" id="dxfJoin" value="0.5" step="any" min="0" /></label>
+        <label><span class="lt">Tolerancia de duplicados</span><input type="number" id="dxfDup" value="0.05" step="any" min="0" /></label>
+        <label><span class="lt">Alineación angular (°)</span><input type="number" id="dxfAng" value="2" step="0.5" min="0" /></label>
+        <label><span class="lt">Cerrar contornos hasta</span><input type="number" id="dxfClose" value="1" step="any" min="0" /></label>
+        <label><span class="lt">Segmento mínimo</span><input type="number" id="dxfTiny" value="0.1" step="any" min="0" /></label>
+        <label class="chk"><input type="checkbox" id="dxfCompare" checked /> Comparar con el original (rojo punteado)</label>
+        <label class="chk"><input type="checkbox" id="dxfMarks" checked /> Mostrar problemas</label>
+        <div style="display:flex;flex-wrap:wrap;gap:6px">
+          <button id="btnDxfAnalyze">Analizar</button>
+          <button id="btnDxfClean">Limpieza automática</button>
+          <button id="btnDxfUnify">Unificar geometría</button>
+          <button id="btnDxfRepair">Reparar contornos</button>
+          <button id="btnDxfReset">Restablecer</button>
+          <button id="btnDxfExport" class="accent">Exportar DXF limpio</button>
+        </div>
+        <div class="hint">Marcadores: amarillo = hueco, rojo = duplicado, naranja = cruce, morado = segmento diminuto, cian = extremo libre o abierto.</div>
       </div>
     </details>
   </aside>
@@ -184,10 +213,13 @@
 </footer>
 
 <script src="js/imageProcessor.js?v=4"></script>
+<script src="js/imageAnalyzer.js?v=4"></script>
+<script src="js/lineArt.js?v=4"></script>
 <script src="js/centerline.js?v=4"></script>
 <script src="js/outline.js?v=4"></script>
 <script src="js/smartVectorizer.js?v=4"></script>
 <script src="js/geometryCleaner.js?v=4"></script>
+<script src="js/joiner.js?v=4"></script>
 <script src="js/duplicateDetector.js?v=4"></script>
 <script src="js/curveFitter.js?v=4"></script>
 <script src="js/dxfExporter.js?v=4"></script>
@@ -195,5 +227,9 @@
 <script src="js/qualityChecker.js?v=4"></script>
 <script src="js/app.js?v=4"></script>
 <script src="js/ui.js?v=4"></script>
+<script src="js/dxfImporter.js?v=4"></script>
+<script src="js/dxfCleaner.js?v=4"></script>
+<script src="js/cncAudit.js?v=4"></script>
+<script src="js/dxfTool.js?v=4"></script>
 </body>
 </html>
