@@ -60,12 +60,20 @@ window.ImageAnalyzer = (function(){
     let e=0; for (let i=0;i<N;i++) if (mask[i] && ed.data[i]) e++;
     const edgeDensity = area? e/area : 0, darkFrac = area? dark/area : 0;
 
+    // ¿hay contorno de tinta oscuro a lo largo de la silueta? (dibujo tipo caricatura) → generador de línea
+    let onInk=0, tot=0;
+    for (const pts of silhouette) for (let i=0;i<pts.length;i++){ const a=pts[i], b=pts[(i+1)%pts.length], L=Math.hypot(b[0]-a[0],b[1]-a[1]), n=Math.max(1,Math.ceil(L/4));
+      for (let s=0;s<n;s++){ const x=Math.round(a[0]+(b[0]-a[0])*s/n), y=Math.round(a[1]+(b[1]-a[1])*s/n); let hit=false;
+        for (let dy=-4;dy<=4&&!hit;dy++) for (let dx=-4;dx<=4;dx++){ const xx=x+dx, yy=y+dy; if (xx>=0&&yy>=0&&xx<w&&yy<h&&gray.data[yy*w+xx]<110){ hit=true; break; } }
+        tot++; if (hit) onInk++; } }
+    const inkOutline = tot? onInk/tot : 0;
     let rec;
     if (!area) rec={edges:false, note:'no se encontró figura'};
+    else if (inkOutline>0.8 && darkFrac<0.45) rec={edges:false, lineGen:true, note:'dibujo con contorno de tinta: generador de línea'};
     else if (darkFrac>0.45) rec={edges:false, note:'dibujo de línea/logotipo: umbral global'};
-    else rec={edges:true, detail: edgeDensity>0.09?'low' : edgeDensity>0.03?'medium' : 'high', sensitivity:50, note:'ilustración con color/sombreado: bordes avanzados'};
+    else rec={edges:true, detail: edgeDensity>0.14?'low' : edgeDensity>0.05?'medium' : 'high', sensitivity:50, note:'ilustración con color/sombreado: bordes avanzados'};
 
-    const rpt={bg, figuraPx:area, componentes:kept, excluidosDelgados:Math.max(0,rawBig-kept), contornoPuntos:silhouette.reduce((a,p)=>a+p.length,0), edgeDensity, darkFrac, kernel:k};
+    const rpt={bg, figuraPx:area, componentes:kept, excluidosDelgados:Math.max(0,rawBig-kept), contornoPuntos:silhouette.reduce((a,p)=>a+p.length,0), edgeDensity, darkFrac, inkOutline, kernel:k};
     [src,rgb,gray,dist,raw,ker,op,lab,stt,cen,m,lab2,st2,c2,hi,filled,bl,ed].forEach(x=>x.delete()); cs.delete();
     return {mask, silhouette, recommend:rec, report:rpt};
   }
