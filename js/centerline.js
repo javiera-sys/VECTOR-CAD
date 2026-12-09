@@ -195,8 +195,123 @@
     return cur;
   }
 
+
+  // ─────────────────────────────────────────────────────────────────────────────────────────
+  // [REPARACIÓN DE VÉRTICES] El esqueleto (Zhang-Suen) se deforma donde varios trazos se juntan en ángulo agudo:
+  // los trazos se funden en una mancha, el esqueleto no llega al vértice real y deja quiebres, rabitos y lazos diminutos
+  // (justo lo que había que borrar a mano en las puntas de una estrella). Aquí se corrige así:
+  //   1) de cada rama se toma su CUERPO recto (el tramo colineal más largo) y se descarta la parte deformada cercana a la unión;
+  //   2) los extremos de ramas cercanos se agrupan (un grupo = una unión);
+  //   3) el vértice de cada grupo es el punto que minimiza la distancia a las rectas de sus cuerpos (mínimos cuadrados),
+  //      es decir, donde se cruzarían los trazos si se prolongaran rectos; se descartan las rectas que no concuerdan;
+  //   4) cada rama termina EXACTAMENTE en ese vértice (misma coordenada → el Joiner las encadena sin huecos);
+  //   5) se eliminan los lazos diminutos y los rabitos cortos que quedaron dentro de la unión.
+  function repairJunctions(polys, w0, opt){
+    opt = opt || {};
+    const Rc = opt.radius ?? Math.max(6, 2.5*w0), minBody = opt.minBody ?? Math.max(8, 3*w0), maxMove = opt.maxMove ?? Math.max(12, 6*w0);
+    const tailMax = opt.tailMax ?? Math.max(12, 5*w0), small = opt.small ?? (3*w0+4);
+    const resTol = opt.resTol ?? (1.5 + 0.2*w0), straight = (opt.straightDeg ?? 4)*Math.PI/180, eps = opt.simplify ?? 1.2;
+    const dist = (a,b)=>Math.hypot(a[0]-b[0], a[1]-b[1]);
+    const len = (p,a=0,b=p.length-1)=>{ let l=0; for (let i=a+1;i<=b;i++) l+=dist(p[i],p[i-1]); return l; };
+    const same = (a,b)=> a[0]===b[0] && a[1]===b[1];
+    const P = polys.map(p=>p.map(q=>[q[0],q[1]]));
+    const dead = new Array(P.length).fill(false);
+    let nLoops = 0, nSpurs = 0, nJoin = 0;
+
+    // lazos diminutos pegados a una unión (primer punto = último y perímetro corto): artefactos del esqueleto
+    P.forEach((p,i)=>{ if (p.length>=3 && same(p[0],p[p.length-1]) && len(p) < 2*small){ dead[i]=true; nLoops++; } });
+
+    // 1) cuerpo recto de cada rama: la cadena colineal (giros ≤ straight) más larga, con la cola deformada hasta el extremo ≤ tailMax
+    const chain = new Array(P.length).fill(null);
+    P.forEach((p,i)=>{
+      if (dead[i] || p.length<2 || same(p[0],p[p.length-1])) return;
+      const n=p.length; let best=null, a=0;
+      while (a<n-1){
+        let b=a+1;
+        while (b<n-1){ const u=Math.atan2(p[b][1]-p[b-1][1],p[b][0]-p[b-1][0]), v=Math.atan2(p[b+1][1]-p[b][1],p[b+1][0]-p[b][0]); let d=Math.abs(v-u); if (d>Math.PI) d=2*Math.PI-d; if (d>straight) break; b++; }
+        const L=len(p,a,b); if (L>=minBody && (!best || L>best.L)) best={a,b,L};
+        a=b;
+      }
+      if (best){ const A=p[best.a], B=p[best.b], D=dist(A,B)||1; best.A=A; best.d=[(B[0]-A[0])/D,(B[1]-A[1])/D]; chain[i]=best; }
+    });
+
+    // extremos: cada rama aporta 2 (e=0 inicio, e=1 final)
+    const ends = [];
+    P.forEach((p,i)=>{ if (dead[i] || p.length<2 || same(p[0],p[p.length-1])) return;
+      for (let e=0;e<2;e++){
+        const c=chain[i], pt = e ? p[p.length-1] : p[0];
+        const tail = c ? (e ? len(p,c.b) : len(p,0,c.a)) : Infinity;
+        ends.push({ i, e, pt, c, valid: !!c && tail<=tailMax });
+      } });
+
+    // 2) agrupar extremos cercanos (enlace simple con rejilla)
+    const par = ends.map((_,i)=>i), find = (x)=>{ while (par[x]!==x){ par[x]=par[par[x]]; x=par[x]; } return x; };
+    const grid = new Map(), key = (x,y)=>x+','+y;
+    ends.forEach((E,id)=>{ const k=key(Math.floor(E.pt[0]/Rc),Math.floor(E.pt[1]/Rc)); (grid.get(k)||grid.set(k,[]).get(k)).push(id); });
+    ends.forEach((E,ia)=>{ const cx=Math.floor(E.pt[0]/Rc), cy=Math.floor(E.pt[1]/Rc);
+      for (let x=cx-1;x<=cx+1;x++) for (let y=cy-1;y<=cy+1;y++) for (const ib of (grid.get(key(x,y))||[]))
+        if (ib>ia && dist(E.pt,ends[ib].pt)<=Rc) par[find(ia)]=find(ib); });
+    const groups = new Map(); ends.forEach((E,id)=>{ const r=find(id); (groups.get(r)||groups.set(r,[]).get(r)).push(id); });
+    const gid = ends.map((_,id)=>find(id));
+
+    // 3) vértice por mínimos cuadrados
+    function solve(ms){
+      let a=0,b=0,c=0,r1=0,r2=0;                              // M·V = Σ (I − d dᵀ)·p
+      for (const E of ms){ const dx=E.c.d[0], dy=E.c.d[1], m11=1-dx*dx, m12=-dx*dy, m22=1-dy*dy, px=E.c.A[0], py=E.c.A[1];
+        a+=m11; b+=m12; c+=m22; r1+=m11*px+m12*py; r2+=m12*px+m22*py; }
+      const det=a*c-b*b, tr=a+c; if (det/(tr*tr)<0.001) return null;       // rectas casi paralelas: sin cruce fiable
+      return [(c*r1-b*r2)/det, (a*r2-b*r1)/det];
+    }
+    const lineDist=(E,V)=> Math.abs((V[0]-E.c.A[0])*E.c.d[1]-(V[1]-E.c.A[1])*E.c.d[0]);
+    const newEnd = P.map(()=>[null,null]);                    // vértice asignado a cada extremo de cada rama
+    const fixedGroup = new Set();
+    for (const [r,ids] of groups){
+      let ms = ids.map(id=>ends[id]).filter(E=>E.valid), V = null;
+      // dos puntas de la misma rama no deben fijar el mismo vértice
+      const seen=new Set(); ms = ms.filter(E=>{ if (seen.has(E.i)) return false; seen.add(E.i); return true; });
+      while (ms.length>=2){
+        V = solve(ms); if (!V) break;
+        let worst=-1, wd=resTol;
+        ms.forEach((E,ix)=>{ const dl=lineDist(E,V), mv=dist(V,E.pt); const bad = dl>resTol ? dl : (mv>maxMove ? resTol+mv : 0); if (bad>wd || (bad>0 && worst<0)){ wd=bad; worst=ix; } });
+        if (worst<0) break;
+        ms.splice(worst,1); V=null;
+      }
+      if (!V || ms.length<2) continue;
+      nJoin++; fixedGroup.add(r);
+      for (const E of ms) newEnd[E.i][E.e] = V;
+      // ramas largas sin cuerpo recto (curvas): su extremo se lleva al vértice si está cerca
+      for (const id of ids){ const E=ends[id]; if (E.valid || newEnd[E.i][E.e]) continue;
+        if (len(P[E.i])>=small && dist(V,E.pt)<=Rc*1.5) newEnd[E.i][E.e]=V; }
+    }
+    // reescritura: [V0 | P[0..a]] + interior + [V1 | P[b..fin]]
+    P.forEach((p,i)=>{ const [V0,V1]=newEnd[i], c=chain[i]; if (dead[i] || (!V0 && !V1)) return;
+      let pts;
+      if (c && V0 && V1) pts = [V0].concat(p.slice(c.a+1,c.b), [V1]);
+      else if (c && V0)  pts = [V0].concat(p.slice(c.a+1));
+      else if (c && V1)  pts = p.slice(0,c.b).concat([V1]);
+      else { pts = p.slice(); if (V0) pts[0]=V0; if (V1) pts[pts.length-1]=V1; }
+      const s0=pts[0], s1=pts[pts.length-1]; pts = rdp(pts, eps); pts[0]=s0; pts[pts.length-1]=s1;
+      P[i]=pts; });
+
+    // 5) limpieza dentro de las uniones reparadas: fragmentos cortos que quedaron (rabitos y conectores internos)
+    const byPoly = new Map(); ends.forEach((E,id)=>{ (byPoly.get(E.i)||byPoly.set(E.i,[]).get(E.i)).push(id); });
+    for (const [i,ids] of byPoly){
+      if (dead[i] || newEnd[i][0] || newEnd[i][1]) continue;
+      const L=len(P[i]); if (L>=small) continue;
+      const gs=ids.map(id=>gid[id]); const inFixed=gs.map(g=>fixedGroup.has(g));
+      const free = gs.map(g=>groups.get(g).length===1);
+      if ((inFixed[0] && inFixed[1] && gs[0]===gs[1]) || (inFixed[0] && free[1]) || (inFixed[1] && free[0]) || (inFixed[0]&&inFixed[1]&&L<w0*1.5+2)){ dead[i]=true; nSpurs++; }
+    }
+    const res = P.filter((p,i)=>!dead[i] && p.length>=2 && len(p)>1e-6);
+    res.stats = {uniones:nJoin, lazos:nLoops, rabitos:nSpurs};
+    return res;
+  }
+
   function run(binData, w, h, params){
     const sk = thinCorners(zhangSuen(binData, w, h), w, h);
+    // grosor medio del trazo = área / longitud del esqueleto (sirve para dimensionar la reparación de vértices)
+    let area=0, skn=0; for (let i=0;i<binData.length;i++){ if (binData[i]) area++; if (sk[i]) skn++; }
+    const w0 = Math.min(40, Math.max(1.5, skn ? area/skn : 1.5));
     let polys = skeletonToPolylines(sk, w, h);
     polys = pruneShort(polys, params.prune ?? 4);
     polys = polys.map(p=>smoothPath(p, params.smooth ?? 1));   // 0 = sin suavizado
@@ -212,8 +327,9 @@
       }
       return rdp(p, eps);
     });
+    if (params.repair !== false){ const rep = repairJunctions(polys, w0, {simplify:eps}); polys = rep; run.lastStats = Object.assign({grosor:w0}, rep.stats); }
     return polys.map(p=> p.map(([x,y])=>[x,y]));
   }
 
-  return { run };
+  return { run, repairJunctions };
 })();
