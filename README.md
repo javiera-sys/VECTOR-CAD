@@ -1,3 +1,4 @@
+[README.md](https://github.com/user-attachments/files/36127820/README.md)
 [README.md](https://github.com/user-attachments/files/35201124/README.md)
 # VECTOR-CAD
 ### Conversor inteligente de imágenes a geometría vectorial CAD
@@ -42,6 +43,20 @@ Incluye herramientas para:
 - Unificar segmentos colineales.
 - Reducir puntos consecutivos innecesarios.
 - Simplificar polilíneas para obtener geometrías más limpias.
+
+### 3.1 Reparación de vértices (CENTERLINE y SMART)
+
+Donde varios trazos se juntan en ángulo agudo (puntas de estrellas, abanicos, vértices de rombos) el esqueletizado deja las líneas **cortas, con quiebres, rabitos y lazos diminutos** que había que borrar a mano. `centerline.js` ahora corrige cada unión:
+
+1. Toma de cada rama su **cuerpo recto** (el tramo colineal más largo) y descarta la parte deformada junto a la unión.
+2. Agrupa los extremos cercanos (un grupo = una unión; radio ≈ 2.5 × grosor del trazo, calculado de la propia imagen).
+3. Calcula el **vértice real** por mínimos cuadrados: el punto donde se cruzarían los trazos si se prolongaran rectos. Las ramas que no concuerdan con ese punto se descartan del cálculo.
+4. Cada rama termina **exactamente en ese vértice** (misma coordenada), así «Unión de trazos» las encadena sin huecos.
+5. Elimina los lazos y rabitos diminutos que quedaron dentro de la unión.
+
+Se aplica por defecto; para desactivarlo, pasar `repair:false` en los parámetros de `Centerline.run`. Límite conocido: abanicos extremadamente cerrados (≈ 5° entre trazos de ~8 px de grosor) se funden en una zona muy larga y no se reparan.
+
+---
 
 ### 4. Procesamiento y ajuste de imágenes
 
@@ -243,6 +258,13 @@ Su desarrollo está enfocado especialmente en resolver uno de los problemas habi
 
 ## Historial de correcciones
 
+### Reparación de vértices en uniones agudas (esta versión)
+
+- **Problema:** en la estrella de 8 puntas, las líneas no llegaban a la punta: el esqueleto de Zhang-Suen funde los trazos que convergen en ángulo agudo y dejaba quiebres, rabitos y un lazo cerrado en cada punta (había que borrarlos y editar a mano).
+- **Solución:** nueva función `repairJunctions()` en `js/centerline.js` (ver sección 3.1). Solo cambió ese archivo; el Web Worker, `joiner.js` y `app.js` no requieren cambios.
+- **Resultado con ESTRELLA.jpeg (2048 × 2048):** de 131 polilíneas fragmentadas a 36 tras reparar y 10 tras unir; los 8 vértices exteriores, los 8 interiores y el centro (16 ramas) quedan en un solo punto, con líneas rectas y **0 huecos y 0 lazos**.
+- **Regresión:** rectángulo, círculo, triángulo, cruz, «Y», elipse con diámetro: sin cambios (la cruz y la «Y» salen con menos puntos).
+
 ### Rediseño visual (esta versión)
 
 - Nueva interfaz estilo software CAD: barra superior, paneles con secciones desplegables, espacio de trabajo con rejilla, panel de resultados y barra de estado.
@@ -275,6 +297,8 @@ Su desarrollo está enfocado especialmente en resolver uno de los problemas habi
 Pruebas automatizadas de regresión con OpenCV.js real, un entorno de navegador simulado (jsdom) y validación de los DXF con `ezdxf`: **60 comprobaciones correctas, 0 fallos**.
 
 Cubren: carga por selector y arrastre, rechazo de archivos no válidos, los tres modos de vectorización con cinco tipos de imagen (logotipo, dibujo lineal, figuras geométricas, detalles y trazo grueso), todos los botones, controles de visualización (imagen, vectores, nodos, color, zoom, ajustar, desplazar), deslizadores, inversión, «Unificar colineales», deshacer/rehacer, auditoría y exportación DXF en mm, cm y pulgadas (entidades, capas, `$INSUNITS`, escala e inversión de Y).
+
+**Reparación de vértices:** probada solo con el módulo `centerline.js` en Node (ESTRELLA.jpeg y 7 figuras sintéticas), sin OpenCV.js ni navegador.
 
 **No probado todavía** (requiere un entorno real): navegadores y teléfonos reales, el Web Worker (el entorno de pruebas no lo implementa), la descarga real del archivo y la apertura del DXF en un programa CAD como AutoCAD o LibreCAD.
 
