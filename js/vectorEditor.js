@@ -92,6 +92,7 @@ window.VectorEditor = (function(){
       }
     }
     drawExtras();
+    if (tool && tool.draw) tool.draw(ctx, state.zoom);
     ctx.restore();
   }
 
@@ -114,16 +115,32 @@ window.VectorEditor = (function(){
   }
   function pan(dx,dy){ state.tx+=dx; state.ty+=dy; draw(); }
 
-  // eventos pan
-  let dragging=false, last=null;
-  canvas.addEventListener('mousedown', e=>{ dragging=true; last={x:e.clientX,y:e.clientY}; });
-  window.addEventListener('mouseup', ()=> dragging=false);
-  canvas.addEventListener('mousemove', e=>{
-    if (!dragging) return;
-    const dx=e.clientX-last.x, dy=e.clientY-last.y;
-    last={x:e.clientX,y:e.clientY};
-    pan(dx,dy);
+  // eventos ratón: sin herramienta activa, arrastrar = mover la vista. Con una herramienta (lineEditor.js) el botón izquierdo
+  // se le entrega con coordenadas del dibujo; la vista se mueve con el botón central, el derecho o Espacio + arrastrar.
+  let tool=null, panning=false, panMoved=false, toolDrag=false, spaceDown=false, last=null;
+  function toWorld(cx,cy){ const r=canvas.getBoundingClientRect(); return {x:(cx-r.left-state.tx)/state.zoom, y:(cy-r.top-state.ty)/state.zoom}; }
+  function setCursor(){ canvas.style.cursor = tool ? (spaceDown ? 'grab' : (tool.cursor||'crosshair')) : ''; }
+  function setTool(t){ if (tool && tool.cancel) tool.cancel(); tool=t||null; toolDrag=false; setCursor(); draw(); }
+  canvas.addEventListener('mousedown', e=>{
+    if (tool && e.button===0 && !spaceDown){ toolDrag=true; tool.down && tool.down(toWorld(e.clientX,e.clientY), e); return; }
+    if (tool && e.button===2) e.preventDefault();
+    panning=true; panMoved=false; last={x:e.clientX,y:e.clientY};
+    if (e.button===1) e.preventDefault();
   });
+  window.addEventListener('mouseup', e=>{
+    if (toolDrag){ toolDrag=false; tool && tool.up && tool.up(toWorld(e.clientX,e.clientY), e); }
+    else if (panning && tool && e.button===2 && !panMoved && tool.rightclick) tool.rightclick(toWorld(e.clientX,e.clientY), e);
+    panning=false;
+  });
+  canvas.addEventListener('mousemove', e=>{
+    if (panning){ const dx=e.clientX-last.x, dy=e.clientY-last.y; if (Math.abs(dx)+Math.abs(dy)>0) panMoved=true; last={x:e.clientX,y:e.clientY}; pan(dx,dy); return; }
+    if (tool && !toolDrag && tool.move) tool.move(toWorld(e.clientX,e.clientY), e);
+  });
+  window.addEventListener('mousemove', e=>{ if (toolDrag && tool && tool.move) tool.move(toWorld(e.clientX,e.clientY), e); });
+  canvas.addEventListener('dblclick', e=>{ if (tool && tool.dblclick){ e.preventDefault(); tool.dblclick(toWorld(e.clientX,e.clientY), e); } });
+  canvas.addEventListener('contextmenu', e=>{ if (tool) e.preventDefault(); });
+  window.addEventListener('keydown', e=>{ if (e.code==='Space' && tool && !/INPUT|TEXTAREA|SELECT|BUTTON/.test((e.target&&e.target.tagName)||'')){ e.preventDefault(); if (!spaceDown){ spaceDown=true; setCursor(); } } });
+  window.addEventListener('keyup', e=>{ if (e.code==='Space' && spaceDown){ spaceDown=false; setCursor(); } });
   canvas.addEventListener('wheel', e=>{
     e.preventDefault();
     const rect = canvas.getBoundingClientRect();
@@ -131,21 +148,32 @@ window.VectorEditor = (function(){
   }, {passive:false});
 
   // [REDISEÑO] Soporte táctil aditivo (un dedo = desplazar, dos dedos = pellizco). No altera ratón ni rueda.
-  let tch=null;
+  let tch=null, tTool=false;
   function tsnap(ts){
     const r=canvas.getBoundingClientRect(), a={x:ts[0].clientX-r.left,y:ts[0].clientY-r.top};
     if (ts.length<2) return {n:1,x:a.x,y:a.y};
     const b={x:ts[1].clientX-r.left,y:ts[1].clientY-r.top};
     return {n:2,x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.hypot(a.x-b.x,a.y-b.y)};
   }
-  canvas.addEventListener('touchstart', e=>{ e.preventDefault(); tch=tsnap(e.touches); }, {passive:false});
+  const tw=(t)=>toWorld(t.clientX,t.clientY), fake={shiftKey:false,button:0};
+  canvas.addEventListener('touchstart', e=>{
+    e.preventDefault();
+    if (tool && e.touches.length===1){ tTool=true; tool.down && tool.down(tw(e.touches[0]), fake); tch=null; return; }
+    if (tTool){ tTool=false; tool && tool.cancel && tool.cancel(); }       // segundo dedo: se cancela el gesto y se mueve/zoom
+    tch=tsnap(e.touches);
+  }, {passive:false});
   canvas.addEventListener('touchmove', e=>{
-    e.preventDefault(); if (!tch || !e.touches.length) return;
+    e.preventDefault();
+    if (tTool){ tool && tool.move && tool.move(tw(e.touches[0]), fake); return; }
+    if (!tch || !e.touches.length) return;
     const c=tsnap(e.touches);
     if (c.n===tch.n){ pan(c.x-tch.x, c.y-tch.y); if (c.n===2 && tch.d>0) zoomBy(c.d/tch.d, c.x, c.y); }
     tch=c;
   }, {passive:false});
-  canvas.addEventListener('touchend', e=>{ tch = e.touches.length ? tsnap(e.touches) : null; });
+  canvas.addEventListener('touchend', e=>{
+    if (tTool){ const t=e.changedTouches[0]; tTool=false; if (tool && tool.up && t) tool.up(tw(t), fake); return; }
+    tch = e.touches.length ? tsnap(e.touches) : null;
+  });
 
   function setOverlay(l){ state.overlay=l||[]; draw(); }
   function setMarkers(l){ state.markers=l||[]; draw(); }
@@ -158,7 +186,7 @@ window.VectorEditor = (function(){
   window.addEventListener('resize', resize);
 
   return {
-    setOverlay, setMarkers, fitBounds,
+    setOverlay, setMarkers, fitBounds, setTool, toWorld, getZoom:()=>state.zoom,
     resize, fit, draw, setImage, setEntities, getEntities,
     setColor, setShowImage, setShowVectors, setShowNodes, zoomBy
   };
