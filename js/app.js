@@ -354,6 +354,15 @@
   $('showNodes').addEventListener('change', e=> window.VectorEditor.setShowNodes(e.target.checked));
   $('vecColor').addEventListener('input', e=> window.VectorEditor.setColor(e.target.value));
 
+  // [EDITOR] lineEditor.js avisa con «vc:edit» cada vez que el usuario edita la geometría que se muestra.
+  // Solo se adopta si lo editado era la geometría de esta herramienta (identidad de la lista), y cada edición queda en el historial.
+  window.addEventListener('vc:edit', e=>{
+    const d = e.detail; if (!d || d.before !== current.entities) return;
+    if (d.kind === 'edit') pushHistory();
+    current.entities = d.entities;
+    updateStats(); renderAudit();
+  });
+
   // drag&drop
   const wrap = $('canvasWrap');
   wrap.addEventListener('dragover', e=>{ e.preventDefault(); });
