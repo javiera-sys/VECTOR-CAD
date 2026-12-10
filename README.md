@@ -1,4 +1,4 @@
-[README.md](https://github.com/user-attachments/files/36127820/README.md)
+[README.md](https://github.com/user-attachments/files/36186760/README.md)
 [README.md](https://github.com/user-attachments/files/35201124/README.md)
 # VECTOR-CAD
 ### Conversor inteligente de imágenes a geometría vectorial CAD
@@ -55,6 +55,28 @@ Donde varios trazos se juntan en ángulo agudo (puntas de estrellas, abanicos, v
 5. Elimina los lazos y rabitos diminutos que quedaron dentro de la unión.
 
 Se aplica por defecto; para desactivarlo, pasar `repair:false` en los parámetros de `Centerline.run`. Límite conocido: abanicos extremadamente cerrados (≈ 5° entre trazos de ~8 px de grosor) se funden en una zona muy larga y no se reparan.
+
+---
+
+### 3.2 Editor de líneas (barra «Editar» sobre el lienzo)
+
+Permite corregir a mano la geometría que se ve en pantalla, tanto la vectorizada desde una imagen como un DXF importado. Cada edición se puede deshacer.
+
+| Herramienta | Tecla | Qué hace |
+|---|---|---|
+| Seleccionar | V | Clic selecciona una entidad; Mayús suma o quita; arrastrar dibuja una caja. **Supr** elimina lo seleccionado. |
+| Borrador | B | Clic sobre un tramo lo borra (la polilínea se divide en dos). Arrastrar una caja borra todo lo que quede dentro y corta las líneas justo en el borde de la caja. |
+| Línea | L | Clic para poner puntos, con imán a nodos y a líneas existentes. **Mayús** = 0°/45°/90°. Enter, doble clic o clic derecho terminan; clic en el primer punto cierra el contorno; Retroceso quita el último punto; Esc cancela. |
+| Suavizar | S | Pincel que redondea las esquinas y zonas dentadas por donde pasa. «Fuerza» = cuánto se redondea; «Pincel» = tamaño. |
+| Enderezar | R | Pincel que quita los vértices intermedios de una zona irregular y la deja recta entre los puntos vecinos. |
+| Mover nodo | N | Arrastra un nodo con imán; las líneas que comparten ese nodo se mueven juntas. |
+
+- **Mantener uniones** (activado por defecto): al suavizar o enderezar, los vértices compartidos por varias líneas no se mueven, para no abrir huecos. Desactívalo solo si quieres mover una unión.
+- **Mover la vista** con una herramienta activa: botón central, botón derecho o barra espaciadora + arrastrar. La rueda sigue haciendo zoom. En pantalla táctil: un dedo usa la herramienta, dos dedos mueven y acercan.
+- **Deshacer / Rehacer** de la barra Editar (también Ctrl+Z y Ctrl+Y). En una imagen vectorizada cada edición entra además al historial de la barra superior; en un DXF importado, la auditoría se recalcula con cada edición y «Exportar DXF limpio» exporta lo editado.
+- Las líneas nuevas van a la capa `LINEAS_CENTRALES`. Si se borra o suaviza parte de un arco o un círculo, esa entidad se convierte en polilínea (si no se toca, se conserva como arco o círculo).
+
+Cómo está hecho: `js/lineEditor.js` (nuevo) contiene las operaciones geométricas y la barra; `js/vectorEditor.js` deja que una herramienta reciba el ratón; `app.js` y `dxfTool.js` solo escuchan el evento `vc:edit` para adoptar la lista editada.
 
 ---
 
@@ -258,14 +280,20 @@ Su desarrollo está enfocado especialmente en resolver uno de los problemas habi
 
 ## Historial de correcciones
 
-### Reparación de vértices en uniones agudas (esta versión)
+### Editor de líneas (esta versión)
+
+- **Nuevo:** herramientas para seleccionar y eliminar, borrar tramos o zonas con una caja, agregar líneas, suavizar, enderezar y mover nodos (ver sección 3.2).
+- **Archivos:** nuevo `js/lineEditor.js`; modificados `js/vectorEditor.js`, `js/app.js`, `js/dxfTool.js` e `index.html` (una línea `<script>`; los números de versión pasan a `?v=5`).
+- **Pruebas:** 21 pruebas de las operaciones geométricas y 24 de la interfaz simulada (jsdom): selección, borrado, línea con imán, suavizar, enderezar, mover nodo, deshacer/rehacer, importar un DXF, editarlo y exportarlo, y el enlace con el historial de `app.js`.
+
+### Reparación de vértices en uniones agudas
 
 - **Problema:** en la estrella de 8 puntas, las líneas no llegaban a la punta: el esqueleto de Zhang-Suen funde los trazos que convergen en ángulo agudo y dejaba quiebres, rabitos y un lazo cerrado en cada punta (había que borrarlos y editar a mano).
 - **Solución:** nueva función `repairJunctions()` en `js/centerline.js` (ver sección 3.1). Solo cambió ese archivo; el Web Worker, `joiner.js` y `app.js` no requieren cambios.
 - **Resultado con ESTRELLA.jpeg (2048 × 2048):** de 131 polilíneas fragmentadas a 36 tras reparar y 10 tras unir; los 8 vértices exteriores, los 8 interiores y el centro (16 ramas) quedan en un solo punto, con líneas rectas y **0 huecos y 0 lazos**.
 - **Regresión:** rectángulo, círculo, triángulo, cruz, «Y», elipse con diámetro: sin cambios (la cruz y la «Y» salen con menos puntos).
 
-### Rediseño visual (esta versión)
+### Rediseño visual
 
 - Nueva interfaz estilo software CAD: barra superior, paneles con secciones desplegables, espacio de trabajo con rejilla, panel de resultados y barra de estado.
 - Diseño responsivo y soporte táctil (desplazar con un dedo, pellizcar para zoom).
