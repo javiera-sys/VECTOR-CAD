@@ -75,5 +75,7 @@
     if (!v.ok){ log('Error: el DXF generado no es válido: '+v.errors.join('; ')); return; }
     window.DXFExporter.download(content,'limpio_'+st.name.replace(/\.dxf$/i,'')+'.dxf'); log('DXF limpio exportado (unidades: '+units()+').');
   });
+  // [EDITOR] ediciones hechas con lineEditor.js sobre el DXF importado: se adoptan y se vuelve a auditar
+  window.addEventListener('vc:edit',e=>{ const d=e.detail; if (!d || !st.loaded || d.before!==st.work || !window.CNCAudit) return; st.work=d.entities; try { report(); } catch(err){ console.error(err); } });
   const m0=missing(); log(m0.length ? 'Aviso: herramienta DXF incompleta → '+m0.join('; ') : 'Herramienta DXF lista (botón «Importar DXF»).');
 })();
