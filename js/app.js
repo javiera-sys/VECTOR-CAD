@@ -173,15 +173,15 @@
       let hybrid = false;
       if (mode==='smart' && !p.edges && !p.lineGen){   // [SMART] análisis por regiones
         const sp = window.SmartVectorizer.split(cv, bin, p);
-        if (Math.min(sp.thinPx, sp.thickPx) > bin.data.length*0.002){
+        if (sp.thinPx + sp.thickPx > 0){
           hybrid = true;
-          setMsg('SMART: separando trazos delgados y masas gruesas…');
+          setMsg('SMART: clasificando cada figura…');
           await new Promise(r=>setTimeout(r,0));
           const thinPolys = await runCenterline({data:sp.thin, width:bin.width, height:bin.height}, p);
           const thick = window.Outline.run(cv, sp.thick, bin.width, bin.height, p);
           entities = thinPolys.map(pts=>({type:'polyline', points:pts, closed:false, layer:'LINEAS_CENTRALES'}))
-            .concat(thick.map(c=>({type:'polyline', points:c.points, closed:true, layer:c.hole?'GEOMETRIA_INTERIOR':'CONTORNOS'})));
-          log(`SMART híbrido: ${thinPolys.length} trazos delgados (línea central) + ${thick.length} contornos de masas gruesas.`);
+            .concat(thick.map(c=>({type:'polyline', points:c.points, closed:c.closed, layer:c.hole?'GEOMETRIA_INTERIOR':'CONTORNOS'})));
+          log(`SMART híbrido: ${thinPolys.length} líneas finas (línea central) + ${thick.length} contornos de figuras completas.`);
         }
       }
       if (mode==='smart' && !hybrid){
@@ -220,7 +220,7 @@
       if (p.join){ // [UNIÓN] en los 3 modos: sin huecos ni traslapes
         setMsg('Uniendo trazos…');
         await new Promise(r=>setTimeout(r,0));
-        const jr = window.Joiner.run(entities.filter(e=>e.type==='polyline'), {gap:p.joinGap, tol:p.tol});
+        const jr = window.Joiner.run(entities.filter(e=>e.type==='polyline'), {gap:p.joinGap, tol:p.tol, keepClosed:true});
         entities = jr.polys;
         log(`Unión: ${jr.stats.unidos} extremos unidos, ${jr.stats.ajustados} pegados a una línea, ${jr.stats.traslapes} segmentos traslapados eliminados (${jr.stats.antes} → ${jr.stats.despues} polilíneas).`);
       }
@@ -246,10 +246,10 @@
       updateStats();
       if (conv){
         log(`Modo ${geo==='curves'?'Curvas':'Mixto'}: ${conv.arcos} arcos, ${conv.circulos} círculos.`);
-        if (!conv.arcos && !conv.circulos) log('Advertencia: no se detectaron curvas en esta imagen; todo se deja como líneas. Prueba el modo Curvas o revisa el umbral.');
+        if (!conv.arcos && !conv.circulos && !conv.enPoli) log('Advertencia: no se detectaron curvas en esta imagen; todo se deja como líneas. Prueba el modo Curvas o revisa el umbral.');
       }
       log(conv
-        ? `Procesado: ${entities.length} entidades (${entities.length-conv.arcos-conv.circulos} polilíneas, ${conv.arcos} arcos, ${conv.circulos} círculos). Duplicados eliminados: ${res.stats.segmentosDuplicadosEliminados}`
+        ? `Procesado: ${entities.length} entidades (${entities.length-conv.arcos-conv.circulos} polilíneas con ${conv.enPoli} arcos internos, ${conv.arcos} arcos, ${conv.circulos} círculos). Duplicados eliminados: ${res.stats.segmentosDuplicadosEliminados}`
         : `Procesado: ${entities.length} polilíneas. Duplicados eliminados: ${res.stats.segmentosDuplicadosEliminados}`);
       showAudit(res.stats);
     } catch(e){
