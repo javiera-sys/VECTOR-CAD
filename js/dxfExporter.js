@@ -20,8 +20,10 @@ window.DXFExporter = (function(){
   function num(v, dec){ const s = Number(v).toFixed(dec); return /^-0(\.0*)?$/.test(s) ? s.slice(1) : s; }
 
   function polyline(e, k, dec){
+    // si la geometría no se editó, se exportan los vértices compactos con bulge (arcos reales, código 42)
+    const c = e.dxf && window.CurveFitter && window.CurveFitter.sig(e.points)===e.dxf.sig ? e.dxf.v : null;
     let pts=[];
-    for (const p of e.points||[]){
+    for (const p of c||e.points||[]){
       if (!p || !fin(p[0],p[1])) continue;
       const q=pts[pts.length-1];
       if (q && Math.abs(q[0]-p[0])<1e-9 && Math.abs(q[1]-p[1])<1e-9) continue;
@@ -33,7 +35,7 @@ window.DXFExporter = (function(){
     if (closed && pts.length<3) closed=false;
     const ly=layerOf(e);
     const o=['0','POLYLINE','8',ly,'66','1','10','0.0','20','0.0','30','0.0','70',closed?'1':'0'];
-    for (const [x,y] of pts) o.push('0','VERTEX','8',ly,'10',num(x*k,dec),'20',num(-y*k,dec),'30','0.0');
+    for (const [x,y,b] of pts){ o.push('0','VERTEX','8',ly,'10',num(x*k,dec),'20',num(-y*k,dec),'30','0.0'); if (b) o.push('42',b.toFixed(6)); }
     o.push('0','SEQEND','8',ly);
     return o;
   }
