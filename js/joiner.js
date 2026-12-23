@@ -50,7 +50,8 @@ window.Joiner = (function(){
     // opciones para trabajar en cualquier unidad (DXF en mm/cm/in) y para CNC
     const snapOn=opts.snap!==false, maxA=opts.maxAngle??1.3, near=opts.near??0.5, probe=opts.probe??3, sameLayer=!!opts.sameLayer;
     const before=entities.length;
-    const ov=overlaps(entities.filter(e=>e.type==='polyline'&&e.points.length>=2), tol);
+    const all=entities.filter(e=>e.type==='polyline'&&e.points.length>=2), keep=opts.keepClosed?all.filter(e=>e.closed):[];
+    const ov=overlaps(all.filter(e=>!keep.includes(e)), tol); ov.polys.push(...keep);
     const closed=ov.polys.filter(p=>p.closed).map(p=>({...p,points:p.points.map(q=>[q[0],q[1]])}));
     const open=ov.polys.filter(p=>!p.closed).map(p=>({...p,points:p.points.map(q=>[q[0],q[1]])}));
     const E=[]; open.forEach((p,i)=>[0,1].forEach(e=>{ const n=p.points.length;
