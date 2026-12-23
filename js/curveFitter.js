@@ -190,6 +190,7 @@ window.CurveFitter = (function(){
     return segs;
   }
 
+  const sig = P => P.length+':'+P.reduce((s,p)=>s+p[0]+2*p[1],0).toFixed(3);   // detecta si el editor cambió los puntos
   function convertOne(e, cfg, dev){
     let pts=e.points, closed=!!e.closed;
     if (!closed && pts.length>3 && same(pts[0],pts[pts.length-1])){ pts=pts.slice(0,-1); closed=true; }   // lazo de CENTERLINE
@@ -211,6 +212,20 @@ window.CurveFitter = (function(){
       if (flg[i] || i===seq.length-1){ if (i>s) segs.push(...fitPiece(seq.slice(s,i+1),cfg,dev)); s=i; }
     }
     if (!segs.some(x=>x.k==='a')) return null;                         // sin curvas: se deja la entidad original
+    // Contorno cerrado = UNA sola entidad. points (arcos muestreados) sirve a pantalla y editor; dxf guarda vértices con bulge.
+    if (closed){
+      const points=[], v=[]; let n=0;
+      for (const g of segs){
+        let b=0; points.push([g.a[0],g.a[1]]);
+        if (g.k==='a'){ const f=g.f, a1=Math.atan2(g.a[1]-f.cy,g.a[0]-f.cx), a2=Math.atan2(g.b[1]-f.cy,g.b[0]-f.cx);
+          const d=f.dir>0?norm(a2-a1):-norm(a1-a2), k=Math.max(1,Math.ceil(Math.abs(d)/(4*D2R)));
+          const t=2*Math.tan(d/2), cx=(g.a[0]+g.b[0])/2-(g.b[1]-g.a[1])/t, cy=(g.a[1]+g.b[1])/2+(g.b[0]-g.a[0])/t;  // mismo arco que escribe el DXF
+          for (let i=1;i<k;i++){ const c=Math.cos(d*i/k), q=Math.sin(d*i/k), x=g.a[0]-cx, y=g.a[1]-cy; points.push([cx+x*c-y*q, cy+x*q+y*c]); }
+          b=-Math.tan(d/4); n++; }                       // signo invertido: el DXF tiene Y hacia arriba
+        v.push([g.a[0],g.a[1],b]);
+      }
+      return [{type:'polyline',points,closed:true,layer:e.layer,dxf:{v,n,sig:sig(points)}}];
+    }
     const out=[]; let cur=null;
     const flush=()=>{ if (cur && cur.length>1) out.push({type:'polyline',points:cur.map(p=>[p[0],p[1]]),closed:false,layer:e.layer}); cur=null; };
     for (const g of segs){
@@ -226,25 +241,25 @@ window.CurveFitter = (function(){
   function convert(entities, opts){
     const cfg=CFG[opts.mode];
     if (!cfg) return {entities, arcos:0, circulos:0, removed:0};
-    const dev=cfg.dev(opts.tol ?? 1), out=[]; let arcos=0, circulos=0;
+    const dev=cfg.dev(opts.tol ?? 1), out=[]; let arcos=0, circulos=0, enPoli=0;
     for (const e of entities){
       if (e.type!=='polyline' || e.points.length<3){ out.push(e); continue; }
       const r=convertOne(e,cfg,dev);
       if (!r){ out.push(e); continue; }
-      for (const x of r){ out.push(x); if (x.type==='arc') arcos++; else if (x.type==='circle') circulos++; }
+      for (const x of r){ out.push(x); if (x.dxf) enPoli+=x.dxf.n; if (x.type==='arc') arcos++; else if (x.type==='circle') circulos++; }
     }
     let removed=0;                                                       // unificar colineales solo en tramos rectos
     if (opts.merge && window.GeometryCleaner){
       for (let i=0;i<out.length;i++){
-        const e=out[i]; if (e.type!=='polyline') continue;
+        const e=out[i]; if (e.type!=='polyline' || e.dxf) continue;
         const src=e.closed && e.points.length>2 ? e.points.concat([e.points[0]]) : e.points;
         let q=window.GeometryCleaner.mergeCollinear([src], opts.angTol ?? 3)[0];
         if (e.closed && q.length>3 && same(q[0],q[q.length-1])) q=q.slice(0,-1);
         removed+=Math.max(0,e.points.length-q.length); out[i]={...e,points:q};
       }
     }
-    return {entities:out, arcos, circulos, removed};
+    return {entities:out, arcos, circulos, enPoli, removed};
   }
 
-  return { convert, CFG, _t:{tryArc,lineEnd,arcEnd,resample,cornerFlags,smooth} };
+  return { convert, sig, CFG, _t:{tryArc,lineEnd,arcEnd,resample,cornerFlags,smooth} };
 })();
